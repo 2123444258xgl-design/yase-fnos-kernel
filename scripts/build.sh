@@ -42,11 +42,10 @@ for p in "${OWRT}/target/linux/qualcommax/patches-6.18"/*.patch \
 done
 shopt -u nullglob
 
-echo "===== [4/8] 补齐 unistd_64.h ====="
-UH=arch/arm64/include/asm/unistd_64.h
-if [ ! -f "$UH" ]; then
-  printf '#ifndef __ASM_UNISTD_64_H\n#define __ASM_UNISTD_64_H\n#include <uapi/asm/unistd.h>\n#endif\n' > "$UH"
-fi
+echo "===== [4/8] 补齐 arm64 unistd_64.h（OpenWrt 补丁要求 asm/unistd_64.h，上游没有） ====="
+printf '#ifndef __ASM_UNISTD_64_H\n#define __ASM_UNISTD_64_H\n#include <asm-generic/unistd.h>\n#endif\n' > arch/arm64/include/asm/unistd_64.h
+printf '#include <asm-generic/unistd.h>\n' > arch/arm64/include/uapi/asm/unistd_64.h
+ls -l arch/arm64/include/asm/unistd_64.h arch/arm64/include/uapi/asm/unistd_64.h
 
 echo "===== [5/8] 生成 .config（以 OpenWrt IPQ6000 配置为底，保证体积小、驱动精准） ====="
 BASE="${OWRT}/target/linux/qualcommax/config-6.18"
