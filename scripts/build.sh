@@ -49,27 +49,46 @@ printf '#ifndef __ASM_UNISTD_64_H\n#define __ASM_UNISTD_64_H\n#include <asm-gene
 printf '#include <asm-generic/unistd.h>\n' > arch/arm64/include/uapi/asm/unistd_64.h
 
 echo "===== [5/8] 生成 .config ====="
-BASE=""
-for cand in "${OWRT}/target/linux/qualcommax/config-${KVER}" \
-            "${OWRT}/target/linux/qualcommax/config-6.18" \
-            "${OWRT}/target/linux/ipq807x/config-6.18" \
-            "${OWRT}/target/linux/qualcommax/config-default"; do
-  if [ -f "$cand" ]; then BASE="$cand"; break; fi
+# OpenWrt 的 target/linux/qualcommax/config-6.18 只是平台差异片段，
+# 当完整 .config 用会导致 CONFIG_NET/INET/NETDEVICES 全为 n（网络栈都不编）。
+# 正确做法：用 target/linux/generic/config-6.18（接近完整的通用配置）打底，
+# 再叠平台差异，最后叠我们的增量配置。
+GEN=""
+for cand in "${OWRT}/target/linux/generic/config-${KVER}" \
+            "${OWRT}/target/linux/generic/config-6.18" \
+            "${OWRT}/target/linux/generic/config-6.12" \
+            "${OWRT}/target/linux/generic/config-6.6"; do
+  if [ -f "$cand" ]; then GEN="$cand"; break; fi
 done
-if [ -z "${BASE}" ]; then
-  BASE="$(find "${OWRT}/target/linux" -maxdepth 2 -name 'config-6.1*' 2>/dev/null | head -1 || true)"
-fi
-if [ -n "${BASE}" ] && [ -f "${BASE}" ]; then
-  cp "${BASE}" .config
-  echo "base = ${BASE}" >> "${OUT}/diag.txt"
+PLAT=""
+for cand in "${OWRT}/target/linux/qualcommax/config-${KVER}" \
+            "${OWRT}/target/linux/qualcommax/config-6.18"; do
+  if [ -f "$cand" ]; then PLAT="$cand"; break; fi
+done
+
+if [ -n "${GEN}" ]; then
+  cp "${GEN}" .config
+  echo "base = generic ${GEN}" >> "${OUT}/diag.txt"
 else
   make -s defconfig
-  echo "base = arm64 defconfig (OWRT config NOT FOUND)" >> "${OUT}/diag.txt"
+  echo "base = arm64 defconfig (generic config NOT FOUND)" >> "${OUT}/diag.txt"
+fi
+if [ -n "${PLAT}" ]; then
+  cat "${PLAT}" >> .config
+  echo "plat = ${PLAT}" >> "${OUT}/diag.txt"
+else
+  echo "plat = NOT FOUND" >> "${OUT}/diag.txt"
 fi
 cat "$CFG" >> .config
 make -s olddefconfig
 cat "$CFG" >> .config
 make -s olddefconfig
+{
+  echo "config_lines=$(wc -l < .config)"
+  for k in CONFIG_NET CONFIG_INET CONFIG_NETDEVICES CONFIG_PACKET CONFIG_UNIX CONFIG_ETHERNET CONFIG_IPV6; do
+    echo "$k=$(grep -E "^$k=" .config | head -1 | cut -d= -f2 || echo NOTSET)"
+  done
+} >> "${OUT}/diag.txt" 2>&1 || true
 
 echo "===== [6/8] 编译内核 ====="
 make -j"${JOBS}" archheaders prepare
