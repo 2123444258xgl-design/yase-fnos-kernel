@@ -49,8 +49,10 @@ jobs:
           name: yase-kernel-out
           path: |
             out/fit.itb
+            out/fit-lzma.itb
             out/Image
             out/Image.gz
+            out/Image.xz
             out/ipq6000-re-ss-01.dtb
             out/yase-kmods.tar.gz
             out/report.txt
