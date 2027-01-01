@@ -131,6 +131,13 @@ KCONF="${KSRC}/.config"
            CONFIG_ARM_QCOM_CPUFREQ_HW CONFIG_RTC_DRV_PM8XXX; do
     echo "$k=$(grep -E "^$k=" "$KCONF" | head -1 | cut -d= -f2 || echo MISSING)"
   done
+  echo "--- 根文件系统 / USB 网卡兜底 ---"
+  for k in CONFIG_EXT4_FS CONFIG_JBD2 CONFIG_MBCACHE CONFIG_FUSE_FS CONFIG_ZRAM \
+           CONFIG_USB_DWC3_QCOM CONFIG_PHY_QCOM_QUSB2 CONFIG_PHY_QCOM_QMP_USB \
+           CONFIG_USB_USBNET CONFIG_USB_RTL8152 CONFIG_USB_NET_CDCETHER \
+           CONFIG_USB_NET_AX88179_178A CONFIG_USB_NET_RNDIS_HOST; do
+    echo "$k=$(grep -E "^$k=" "$KCONF" | head -1 | cut -d= -f2 || echo MISSING)"
+  done
   echo "--- 无线 ---"
   for k in CONFIG_WLAN CONFIG_WLAN_VENDOR_ATH CONFIG_CFG80211 CONFIG_MAC80211 CONFIG_ATH11K \
            CONFIG_ATH11K_AHB CONFIG_QRTR CONFIG_QCOM_Q6V5_WCSS CONFIG_REMOTEPROC; do
@@ -179,6 +186,9 @@ cat > fit.its <<'ITS'
 			description = "fnOS";
 			kernel = "kernel-1";
 			fdt = "fdt-1";
+			chosen {
+				bootargs = "console=ttyMSM0,115200n8 root=/dev/mmcblk0p27 rw rootfstype=ext4 rootwait";
+			};
 		};
 	};
 };
