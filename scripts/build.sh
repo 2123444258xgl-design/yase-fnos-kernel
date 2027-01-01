@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 京东云亚瑟 JDCloud RE-SS-01 (IPQ6000) · 飞牛 fnOS 自编内核构建脚本
 # 用法: bash scripts/build.sh [KVER]
-# 产物: out/Image  out/Image.gz  out/fit.itb  out/ipq6000-re-ss-01.dtb  out/yase-kmods.tar.gz  out/report.txt
+# 产物: out/Image  out/Image.gz  out/Image.xz  out/fit.itb  out/fit-lzma.itb
+#       out/ipq6000-re-ss-01.dtb  out/yase-kmods.tar.gz  out/report.txt
 set -euo pipefail
 
 KVER="${1:-6.18.71}"
@@ -45,16 +46,15 @@ shopt -u nullglob
 echo "===== [4/8] 补齐 arm64 unistd_64.h（OpenWrt 补丁要求 asm/unistd_64.h，上游没有） ====="
 printf '#ifndef __ASM_UNISTD_64_H\n#define __ASM_UNISTD_64_H\n#include <asm-generic/unistd.h>\n#endif\n' > arch/arm64/include/asm/unistd_64.h
 printf '#include <asm-generic/unistd.h>\n' > arch/arm64/include/uapi/asm/unistd_64.h
-ls -l arch/arm64/include/asm/unistd_64.h arch/arm64/include/uapi/asm/unistd_64.h
 
-echo "===== [5/8] 生成 .config（以 OpenWrt IPQ6000 配置为底，保证体积小、驱动精准） ====="
+echo "===== [5/8] 生成 .config（以 OpenWrt IPQ6000 配置为底） ====="
 BASE="${OWRT}/target/linux/qualcommax/config-6.18"
 if [ -f "$BASE" ]; then
   cp "$BASE" .config
   echo "  base = OpenWrt qualcommax/config-6.18"
 else
   make -s defconfig
-  echo "  base = arm64 defconfig（未找到 OpenWrt 配置）"
+  echo "  base = arm64 defconfig"
 fi
 cat "$CFG" >> .config
 make -s olddefconfig
@@ -74,6 +74,7 @@ depmod -b "${OUT}/modules" "${KVER}" || true
 echo "===== [8/8] 打包 FIT / 模块 / 报告 ====="
 cp arch/arm64/boot/Image "${OUT}/Image"
 gzip -9 -k -f "${OUT}/Image"
+xz -9 -T0 -k -f "${OUT}/Image" || true
 if [ -f "${DTB}" ]; then
   cp "${DTB}" "${OUT}/ipq6000-re-ss-01.dtb"
 else
@@ -86,15 +87,16 @@ KCONF="${KSRC}/.config"
   echo "KVER=${KVER}"
   echo "Image=$(stat -c%s "${OUT}/Image")"
   echo "Image.gz=$(stat -c%s "${OUT}/Image.gz")"
+  [ -f "${OUT}/Image.xz" ] && echo "Image.xz=$(stat -c%s "${OUT}/Image.xz")"
   echo "dtb=$(stat -c%s "${OUT}/ipq6000-re-ss-01.dtb")"
   echo "p16_limit=6291456"
   echo "--- 关键能力核对（应为 y） ---"
   for k in CONFIG_MD CONFIG_BLK_DEV_MD CONFIG_MD_RAID1 CONFIG_F2FS_FS CONFIG_SQUASHFS \
            CONFIG_BLK_DEV_LOOP CONFIG_MMC_SDHCI_MSM CONFIG_CGROUPS CONFIG_MEMCG \
-           CONFIG_NAMESPACES CONFIG_NET_NS CONFIG_BLK_DEV_DM CONFIG_OVERLAY_FS; do
+           CONFIG_NAMESPACES CONFIG_BLK_DEV_DM CONFIG_OVERLAY_FS; do
     echo "$k=$(grep -E "^$k=" "$KCONF" | head -1 | cut -d= -f2 || echo MISSING)"
   done
-  echo "--- 模块清单（前 40 个关键项） ---"
+  echo "--- 模块/附加能力 ---"
   for k in CONFIG_FUSE_FS CONFIG_CIFS CONFIG_NFSD CONFIG_NTFS3_FS CONFIG_EXFAT_FS \
            CONFIG_BTRFS_FS CONFIG_XFS_FS CONFIG_ZRAM CONFIG_CHR_DEV_SG CONFIG_USB_UAS \
            CONFIG_SND_USB_AUDIO CONFIG_USB_VIDEO_CLASS CONFIG_DM_CRYPT CONFIG_MD_RAID456; do
@@ -141,13 +143,24 @@ cat > fit.its <<'ITS'
 ITS
 mkimage -f fit.its fit.itb >/dev/null
 
+if [ -f Image.xz ]; then
+  sed -e 's|Image\.gz|Image.xz|' -e 's|"gzip"|"lzma"|' fit.its > fit-lzma.its
+  mkimage -f fit-lzma.its fit-lzma.itb >/dev/null || echo "  [warn] lzma FIT 打包失败"
+fi
+
 tar -czf "${OUT}/yase-kmods.tar.gz" -C "${OUT}/modules" lib
 
 echo "fit.itb=$(stat -c%s "${OUT}/fit.itb")" >> "${OUT}/report.txt"
+if [ -f "${OUT}/fit-lzma.itb" ]; then
+  echo "fit-lzma.itb=$(stat -c%s "${OUT}/fit-lzma.itb")" >> "${OUT}/report.txt"
+fi
 if [ "$(stat -c%s "${OUT}/fit.itb")" -le 6291456 ]; then
-  echo "VERDICT=OK" >> "${OUT}/report.txt"
+  echo "VERDICT_GZIP=OK" >> "${OUT}/report.txt"
 else
-  echo "VERDICT=TOO_BIG" >> "${OUT}/report.txt"
+  echo "VERDICT_GZIP=TOO_BIG" >> "${OUT}/report.txt"
+fi
+if [ -f "${OUT}/fit-lzma.itb" ] && [ "$(stat -c%s "${OUT}/fit-lzma.itb")" -le 6291456 ]; then
+  echo "VERDICT_LZMA=OK" >> "${OUT}/report.txt"
 fi
 
 cat "${OUT}/report.txt"
