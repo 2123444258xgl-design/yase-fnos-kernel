@@ -48,7 +48,9 @@ apply_patches() {
 }
 
 : > "${OUT}/patch-failed.txt"
-apply_patches "${OWRT}/target/linux/generic/patches-6.18" "generic"
+apply_patches "${OWRT}/target/linux/generic/backport-6.18" "generic-backport"
+apply_patches "${OWRT}/target/linux/generic/hack-6.18" "generic-hack"
+apply_patches "${OWRT}/target/linux/generic/pending-6.18" "generic-pending"
 apply_patches "${OWRT}/target/linux/qualcommax/patches-6.18" "qualcommax"
 
 echo "===== [3/8] 叠加 OpenWrt 平台 files (DTS/board 数据) ====="
