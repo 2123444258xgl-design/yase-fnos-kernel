@@ -35,6 +35,8 @@ jobs:
           git checkout
           cd ..
           du -sh owrt
+          ls owrt/target/linux/ || true
+          ls owrt/target/linux/qualcommax/ 2>/dev/null || true
 
       - name: Build kernel
         env:
@@ -56,4 +58,6 @@ jobs:
             out/ipq6000-re-ss-01.dtb
             out/yase-kmods.tar.gz
             out/report.txt
+            out/kernel.config
+            out/diag.txt
           if-no-files-found: warn
