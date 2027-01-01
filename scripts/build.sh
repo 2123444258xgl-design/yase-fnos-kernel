@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# 京东云亚瑟 JDCloud RE-SS-01 (IPQ6000) · 飞牛 fnOS 自编内核构建脚本
+# 用法: bash scripts/build.sh [KVER]
+# 产物: out/Image  out/Image.gz  out/fit.itb  out/ipq6000-re-ss-01.dtb  out/yase-kmods.tar.gz  out/report.txt
+set -euo pipefail
+
+KVER="${1:-6.18.71}"
+TOP="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OWRT="${TOP}/owrt"
+OUT="${TOP}/out"
+KSRC="${TOP}/linux-${KVER}"
+DTB="${TOP}/dts/ipq6000-re-ss-01.dtb"
+CFG="${TOP}/configs/kernel-builtin.config"
+
+export ARCH=arm64
+export CROSS_COMPILE=aarch64-linux-gnu-
+JOBS="$(nproc)"
+
+mkdir -p "${OUT}"
+cd "${TOP}"
+
+echo "===== [1/8] 下载 Linux ${KVER} ====="
+if [ ! -d "${KSRC}" ]; then
+  curl -fL --retry 5 -o "linux-${KVER}.tar.xz" \
+    "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${KVER}.tar.xz"
+  tar -xf "linux-${KVER}.tar.xz"
+fi
+cd "${KSRC}"
+
+echo "===== [2/8] 叠加 OpenWrt 平台层 ====="
+for d in "${OWRT}/target/linux/qualcommax/files" "${OWRT}/target/linux/generic/files"; do
+  if [ -d "$d" ]; then cp -a "$d/." . ; fi
+done
+
+echo "===== [3/8] 打 OpenWrt 6.18 补丁（失败的仅告警） ====="
+shopt -s nullglob
+for p in "${OWRT}/target/linux/qualcommax/patches-6.18"/*.patch \
+         "${OWRT}/target/linux/generic/pending-6.18"/*.patch; do
+  if ! patch -p1 -N --no-backup-if-mismatch -s < "$p" >/dev/null 2>&1; then
+    echo "  [warn] 未完全应用: $(basename "$p")"
+  fi
+done
+shopt -u nullglob
+
+echo "===== [4/8] 补齐 unistd_64.h ====="
+UH=arch/arm64/include/asm/unistd_64.h
+if [ ! -f "$UH" ]; then
+  printf '#ifndef __ASM_UNISTD_64_H\n#define __ASM_UNISTD_64_H\n#include <uapi/asm/unistd.h>\n#endif\n' > "$UH"
+fi
+
+echo "===== [5/8] 生成 .config（以 OpenWrt IPQ6000 配置为底，保证体积小、驱动精准） ====="
+BASE="${OWRT}/target/linux/qualcommax/config-6.18"
+if [ -f "$BASE" ]; then
+  cp "$BASE" .config
+  echo "  base = OpenWrt qualcommax/config-6.18"
+else
+  make -s defconfig
+  echo "  base = arm64 defconfig（未找到 OpenWrt 配置）"
+fi
+cat "$CFG" >> .config
+make -s olddefconfig
+cat "$CFG" >> .config
+make -s olddefconfig
+
+echo "===== [6/8] 编译内核 ====="
+make -j"${JOBS}" archheaders prepare
+make -j"${JOBS}" Image
+
+echo "===== [7/8] 编译并安装模块 ====="
+make -j"${JOBS}" modules
+rm -rf "${OUT}/modules"
+make -j"${JOBS}" INSTALL_MOD_PATH="${OUT}/modules" INSTALL_MOD_STRIP=1 modules_install
+depmod -b "${OUT}/modules" "${KVER}" || true
+
+echo "===== [8/8] 打包 FIT / 模块 / 报告 ====="
+cp arch/arm64/boot/Image "${OUT}/Image"
+gzip -9 -k -f "${OUT}/Image"
+if [ -f "${DTB}" ]; then
+  cp "${DTB}" "${OUT}/ipq6000-re-ss-01.dtb"
+else
+  echo "  [error] 缺少 dts/ipq6000-re-ss-01.dtb"
+  exit 1
+fi
+
+KCONF="${KSRC}/.config"
+{
+  echo "KVER=${KVER}"
+  echo "Image=$(stat -c%s "${OUT}/Image")"
+  echo "Image.gz=$(stat -c%s "${OUT}/Image.gz")"
+  echo "dtb=$(stat -c%s "${OUT}/ipq6000-re-ss-01.dtb")"
+  echo "p16_limit=6291456"
+  echo "--- 关键能力核对（应为 y） ---"
+  for k in CONFIG_MD CONFIG_BLK_DEV_MD CONFIG_MD_RAID1 CONFIG_F2FS_FS CONFIG_SQUASHFS \
+           CONFIG_BLK_DEV_LOOP CONFIG_MMC_SDHCI_MSM CONFIG_CGROUPS CONFIG_MEMCG \
+           CONFIG_NAMESPACES CONFIG_NET_NS CONFIG_BLK_DEV_DM CONFIG_OVERLAY_FS; do
+    echo "$k=$(grep -E "^$k=" "$KCONF" | head -1 | cut -d= -f2 || echo MISSING)"
+  done
+  echo "--- 模块清单（前 40 个关键项） ---"
+  for k in CONFIG_FUSE_FS CONFIG_CIFS CONFIG_NFSD CONFIG_NTFS3_FS CONFIG_EXFAT_FS \
+           CONFIG_BTRFS_FS CONFIG_XFS_FS CONFIG_ZRAM CONFIG_CHR_DEV_SG CONFIG_USB_UAS \
+           CONFIG_SND_USB_AUDIO CONFIG_USB_VIDEO_CLASS CONFIG_DM_CRYPT CONFIG_MD_RAID456; do
+    echo "$k=$(grep -E "^$k=" "$KCONF" | head -1 | cut -d= -f2 || echo MISSING)"
+  done
+} > "${OUT}/report.txt" 2>&1 || true
+
+cd "${OUT}"
+cat > fit.its <<'ITS'
+/dts-v1/;
+/ {
+	description = "fnOS kernel for JDCloud RE-SS-01 (IPQ6000)";
+	#address-cells = <1>;
+	images {
+		kernel-1 {
+			description = "Linux kernel";
+			data = /incbin/("Image.gz");
+			type = "kernel";
+			arch = "arm64";
+			os = "linux";
+			compression = "gzip";
+			load = <0x41000000>;
+			entry = <0x41000000>;
+			hash-1 { algo = "sha256"; };
+		};
+		fdt-1 {
+			description = "ipq6000-re-ss-01";
+			data = /incbin/("ipq6000-re-ss-01.dtb");
+			type = "flat_dt";
+			arch = "arm64";
+			compression = "none";
+			hash-1 { algo = "sha256"; };
+		};
+	};
+	configurations {
+		default = "config-1";
+		config-1 {
+			description = "fnOS";
+			kernel = "kernel-1";
+			fdt = "fdt-1";
+		};
+	};
+};
+ITS
+mkimage -f fit.its fit.itb >/dev/null
+
+tar -czf "${OUT}/yase-kmods.tar.gz" -C "${OUT}/modules" lib
+
+echo "fit.itb=$(stat -c%s "${OUT}/fit.itb")" >> "${OUT}/report.txt"
+if [ "$(stat -c%s "${OUT}/fit.itb")" -le 6291456 ]; then
+  echo "VERDICT=OK" >> "${OUT}/report.txt"
+else
+  echo "VERDICT=TOO_BIG" >> "${OUT}/report.txt"
+fi
+
+cat "${OUT}/report.txt"
+echo "===== 构建完成 ====="
