@@ -1,0 +1,57 @@
+name: build-fnos-kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      kver:
+        description: "Linux source version"
+        required: false
+        default: "6.18.71"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential flex bison bc libssl-dev libelf-dev \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libgcc-11-dev-arm64-cross \
+            device-tree-compiler u-boot-tools xz-utils kmod python3 curl patch
+
+      - name: Fetch OpenWrt platform layer
+        run: |
+          git clone --depth=1 --filter=blob:none --no-checkout https://github.com/openwrt/openwrt.git owrt
+          cd owrt
+          git sparse-checkout init --cone
+          git sparse-checkout set target/linux/qualcommax target/linux/generic
+          git checkout
+          cd ..
+          du -sh owrt
+
+      - name: Build kernel
+        env:
+          KVER: ${{ github.event.inputs.kver }}
+        run: |
+          chmod +x scripts/build.sh
+          bash scripts/build.sh "${KVER:-6.18.71}"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: yase-kernel-out
+          path: |
+            out/fit.itb
+            out/Image
+            out/Image.gz
+            out/ipq6000-re-ss-01.dtb
+            out/yase-kmods.tar.gz
+            out/report.txt
+          if-no-files-found: warn
