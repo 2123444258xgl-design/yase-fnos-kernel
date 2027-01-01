@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# 京东云亚瑟 JDCloud RE-SS-01 (IPQ6000) · 飞牛 fnOS 自编内核构建脚本
+# 京东云亚瑟 JDCloud RE-SS-01 (IPQ6000) · 飞牛 fnOS 自编内核构建脚本 v4
 # 用法: bash scripts/build.sh [KVER]
-# 产物: out/Image  out/Image.gz  out/Image.xz  out/fit.itb  out/fit-lzma.itb
-#       out/ipq6000-re-ss-01.dtb  out/yase-kmods.tar.gz  out/report.txt
 set -euo pipefail
 
 KVER="${1:-6.18.71}"
@@ -19,6 +17,7 @@ JOBS="$(nproc)"
 
 mkdir -p "${OUT}"
 cd "${TOP}"
+: > "${OUT}/diag.txt"
 
 echo "===== [1/8] 下载 Linux ${KVER} ====="
 if [ ! -d "${KSRC}" ]; then
@@ -29,6 +28,8 @@ fi
 cd "${KSRC}"
 
 echo "===== [2/8] 叠加 OpenWrt 平台层 ====="
+echo "OWRT tree: $(ls -d ${OWRT} 2>/dev/null || echo MISSING)" >> "${OUT}/diag.txt"
+ls "${OWRT}/target/linux/" >> "${OUT}/diag.txt" 2>&1 || true
 for d in "${OWRT}/target/linux/qualcommax/files" "${OWRT}/target/linux/generic/files"; do
   if [ -d "$d" ]; then cp -a "$d/." . ; fi
 done
@@ -43,18 +44,27 @@ for p in "${OWRT}/target/linux/qualcommax/patches-6.18"/*.patch \
 done
 shopt -u nullglob
 
-echo "===== [4/8] 补齐 arm64 unistd_64.h（OpenWrt 补丁要求 asm/unistd_64.h，上游没有） ====="
+echo "===== [4/8] 补齐 arm64 unistd_64.h ====="
 printf '#ifndef __ASM_UNISTD_64_H\n#define __ASM_UNISTD_64_H\n#include <asm-generic/unistd.h>\n#endif\n' > arch/arm64/include/asm/unistd_64.h
 printf '#include <asm-generic/unistd.h>\n' > arch/arm64/include/uapi/asm/unistd_64.h
 
-echo "===== [5/8] 生成 .config（以 OpenWrt IPQ6000 配置为底） ====="
-BASE="${OWRT}/target/linux/qualcommax/config-6.18"
-if [ -f "$BASE" ]; then
-  cp "$BASE" .config
-  echo "  base = OpenWrt qualcommax/config-6.18"
+echo "===== [5/8] 生成 .config ====="
+BASE=""
+for cand in "${OWRT}/target/linux/qualcommax/config-${KVER}" \
+            "${OWRT}/target/linux/qualcommax/config-6.18" \
+            "${OWRT}/target/linux/ipq807x/config-6.18" \
+            "${OWRT}/target/linux/qualcommax/config-default"; do
+  if [ -f "$cand" ]; then BASE="$cand"; break; fi
+done
+if [ -z "${BASE}" ]; then
+  BASE="$(find "${OWRT}/target/linux" -maxdepth 2 -name 'config-6.1*' 2>/dev/null | head -1 || true)"
+fi
+if [ -n "${BASE}" ] && [ -f "${BASE}" ]; then
+  cp "${BASE}" .config
+  echo "base = ${BASE}" >> "${OUT}/diag.txt"
 else
   make -s defconfig
-  echo "  base = arm64 defconfig"
+  echo "base = arm64 defconfig (OWRT config NOT FOUND)" >> "${OUT}/diag.txt"
 fi
 cat "$CFG" >> .config
 make -s olddefconfig
@@ -70,6 +80,13 @@ make -j"${JOBS}" modules
 rm -rf "${OUT}/modules"
 make -j"${JOBS}" INSTALL_MOD_PATH="${OUT}/modules" INSTALL_MOD_STRIP=1 modules_install
 depmod -b "${OUT}/modules" "${KVER}" || true
+cp .config "${OUT}/kernel.config"
+{
+  echo "--- modules ---"
+  echo "ko_count=$(find "${OUT}/modules" -name '*.ko' | wc -l)"
+  echo "ko_total=$(du -sb "${OUT}/modules" 2>/dev/null | cut -f1)"
+  find "${OUT}/modules" -name '*.ko' -printf '%f %s\n' 2>/dev/null | sort -k2 -nr | head -15
+} >> "${OUT}/diag.txt" 2>&1 || true
 
 echo "===== [8/8] 打包 FIT / 模块 / 报告 ====="
 cp arch/arm64/boot/Image "${OUT}/Image"
@@ -90,16 +107,23 @@ KCONF="${KSRC}/.config"
   [ -f "${OUT}/Image.xz" ] && echo "Image.xz=$(stat -c%s "${OUT}/Image.xz")"
   echo "dtb=$(stat -c%s "${OUT}/ipq6000-re-ss-01.dtb")"
   echo "p16_limit=6291456"
-  echo "--- 关键能力核对（应为 y） ---"
-  for k in CONFIG_MD CONFIG_BLK_DEV_MD CONFIG_MD_RAID1 CONFIG_F2FS_FS CONFIG_SQUASHFS \
-           CONFIG_BLK_DEV_LOOP CONFIG_MMC_SDHCI_MSM CONFIG_CGROUPS CONFIG_MEMCG \
-           CONFIG_NAMESPACES CONFIG_BLK_DEV_DM CONFIG_OVERLAY_FS; do
+  echo "--- 启动/存储 关键项 ---"
+  for k in CONFIG_MODULES CONFIG_MD CONFIG_BLK_DEV_MD CONFIG_MD_RAID1 CONFIG_F2FS_FS \
+           CONFIG_SQUASHFS CONFIG_BLK_DEV_LOOP CONFIG_MMC_SDHCI_MSM CONFIG_CGROUPS \
+           CONFIG_MEMCG CONFIG_NAMESPACES CONFIG_BLK_DEV_DM CONFIG_OVERLAY_FS \
+           CONFIG_REGULATOR_QCOM_SMD_RPM CONFIG_QCOM_SMD_RPM CONFIG_QCOM_SCM \
+           CONFIG_ARM_QCOM_CPUFREQ_HW CONFIG_RTC_DRV_PM8XXX; do
     echo "$k=$(grep -E "^$k=" "$KCONF" | head -1 | cut -d= -f2 || echo MISSING)"
   done
-  echo "--- 模块/附加能力 ---"
-  for k in CONFIG_FUSE_FS CONFIG_CIFS CONFIG_NFSD CONFIG_NTFS3_FS CONFIG_EXFAT_FS \
-           CONFIG_BTRFS_FS CONFIG_XFS_FS CONFIG_ZRAM CONFIG_CHR_DEV_SG CONFIG_USB_UAS \
-           CONFIG_SND_USB_AUDIO CONFIG_USB_VIDEO_CLASS CONFIG_DM_CRYPT CONFIG_MD_RAID456; do
+  echo "--- 无线 ---"
+  for k in CONFIG_WLAN CONFIG_CFG80211 CONFIG_MAC80211 CONFIG_ATH11K CONFIG_ATH11K_AHB \
+           CONFIG_QRTR CONFIG_QCOM_Q6V5_WCSS CONFIG_QCOM_GLINK CONFIG_REMOTEPROC; do
+    echo "$k=$(grep -E "^$k=" "$KCONF" | head -1 | cut -d= -f2 || echo MISSING)"
+  done
+  echo "--- 文件系统/共享 ---"
+  for k in CONFIG_FUSE_FS CONFIG_CIFS CONFIG_NFSD CONFIG_SUNRPC CONFIG_NTFS3_FS \
+           CONFIG_EXFAT_FS CONFIG_BTRFS_FS CONFIG_XFS_FS CONFIG_ZRAM CONFIG_CHR_DEV_SG \
+           CONFIG_USB_UAS CONFIG_SND_USB_AUDIO CONFIG_USB_VIDEO_CLASS CONFIG_MEDIA_SUPPORT; do
     echo "$k=$(grep -E "^$k=" "$KCONF" | head -1 | cut -d= -f2 || echo MISSING)"
   done
 } > "${OUT}/report.txt" 2>&1 || true
@@ -164,4 +188,6 @@ if [ -f "${OUT}/fit-lzma.itb" ] && [ "$(stat -c%s "${OUT}/fit-lzma.itb")" -le 62
 fi
 
 cat "${OUT}/report.txt"
+echo "===== diag ====="
+cat "${OUT}/diag.txt"
 echo "===== 构建完成 ====="
