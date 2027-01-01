@@ -132,8 +132,8 @@ KCONF="${KSRC}/.config"
     echo "$k=$(grep -E "^$k=" "$KCONF" | head -1 | cut -d= -f2 || echo MISSING)"
   done
   echo "--- 无线 ---"
-  for k in CONFIG_WLAN CONFIG_CFG80211 CONFIG_MAC80211 CONFIG_ATH11K CONFIG_ATH11K_AHB \
-           CONFIG_QRTR CONFIG_QCOM_Q6V5_WCSS CONFIG_QCOM_GLINK CONFIG_REMOTEPROC; do
+  for k in CONFIG_WLAN CONFIG_WLAN_VENDOR_ATH CONFIG_CFG80211 CONFIG_MAC80211 CONFIG_ATH11K \
+           CONFIG_ATH11K_AHB CONFIG_QRTR CONFIG_QCOM_Q6V5_WCSS CONFIG_REMOTEPROC; do
     echo "$k=$(grep -E "^$k=" "$KCONF" | head -1 | cut -d= -f2 || echo MISSING)"
   done
   echo "--- 文件系统/共享 ---"
