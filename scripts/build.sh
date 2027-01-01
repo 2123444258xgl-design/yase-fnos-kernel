@@ -34,15 +34,12 @@ for d in "${OWRT}/target/linux/qualcommax/files" "${OWRT}/target/linux/generic/f
   if [ -d "$d" ]; then cp -a "$d/." . ; fi
 done
 
-echo "===== [3/8] 打 OpenWrt 6.18 补丁（失败的仅告警） ====="
-shopt -s nullglob
-for p in "${OWRT}/target/linux/qualcommax/patches-6.18"/*.patch \
-         "${OWRT}/target/linux/generic/pending-6.18"/*.patch; do
-  if ! patch -p1 -N --no-backup-if-mismatch -s < "$p" >/dev/null 2>&1; then
-    echo "  [warn] 未完全应用: $(basename "$p")"
-  fi
-done
-shopt -u nullglob
+echo "===== [3/8] 跳过 OpenWrt 补丁（与 6.18.71 上游不兼容）====="
+# OpenWrt 的 patches-6.18 是按他们自己的 6.18 分支写的，直接打到 6.18.71 上游会出现
+# "改了调用方、没改结构体"的半应用状态（phylink force_major_config、DSA_TAG_PROTO_QCA_ETYPE），
+# 直接编译失败。我们需要的 md / f2fs / ath11k / qcom 平台驱动上游内核自带，不需要这些补丁。
+# 只保留 files/ 里的整文件替换（dts、board 数据等），补丁整段跳过。
+echo "  patches skipped by design"
 
 echo "===== [4/8] 补齐 arm64 unistd_64.h ====="
 printf '#ifndef __ASM_UNISTD_64_H\n#define __ASM_UNISTD_64_H\n#include <asm-generic/unistd.h>\n#endif\n' > arch/arm64/include/asm/unistd_64.h
