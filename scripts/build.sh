@@ -27,19 +27,34 @@ if [ ! -d "${KSRC}" ]; then
 fi
 cd "${KSRC}"
 
-echo "===== [2/8] 叠加 OpenWrt 平台层 ====="
+echo "===== [2/8] 应用 OpenWrt 全量 6.18 补丁 (generic -> qualcommax) ====="
 echo "OWRT tree: $(ls -d ${OWRT} 2>/dev/null || echo MISSING)" >> "${OUT}/diag.txt"
 ls "${OWRT}/target/linux/" >> "${OUT}/diag.txt" 2>&1 || true
+
+apply_patches() {
+  local dir="$1" label="$2"
+  local applied=0 failed=0
+  : > "${OUT}/patch-${label}.err"
+  for p in $(ls -1 "${dir}"/*.patch 2>/dev/null | sort); do
+    if patch -p1 --batch --forward --no-backup-if-mismatch < "$p" >> "${OUT}/patch-${label}.err" 2>&1; then
+      applied=$((applied + 1))
+    else
+      echo "$(basename "$p")" >> "${OUT}/patch-failed.txt"
+      failed=$((failed + 1))
+    fi
+  done
+  echo "${label}: applied=${applied} failed=${failed}" >> "${OUT}/diag.txt"
+  echo "  ${label}: applied=${applied} failed=${failed}"
+}
+
+: > "${OUT}/patch-failed.txt"
+apply_patches "${OWRT}/target/linux/generic/patches-6.18" "generic"
+apply_patches "${OWRT}/target/linux/qualcommax/patches-6.18" "qualcommax"
+
+echo "===== [3/8] 叠加 OpenWrt 平台 files (DTS/board 数据) ====="
 for d in "${OWRT}/target/linux/qualcommax/files" "${OWRT}/target/linux/generic/files"; do
   if [ -d "$d" ]; then cp -a "$d/." . ; fi
 done
-
-echo "===== [3/8] 跳过 OpenWrt 补丁（与 6.18.71 上游不兼容）====="
-# OpenWrt 的 patches-6.18 是按他们自己的 6.18 分支写的，直接打到 6.18.71 上游会出现
-# "改了调用方、没改结构体"的半应用状态（phylink force_major_config、DSA_TAG_PROTO_QCA_ETYPE），
-# 直接编译失败。我们需要的 md / f2fs / ath11k / qcom 平台驱动上游内核自带，不需要这些补丁。
-# 只保留 files/ 里的整文件替换（dts、board 数据等），补丁整段跳过。
-echo "  patches skipped by design"
 
 echo "===== [4/8] 补齐 arm64 unistd_64.h ====="
 printf '#ifndef __ASM_UNISTD_64_H\n#define __ASM_UNISTD_64_H\n#include <asm-generic/unistd.h>\n#endif\n' > arch/arm64/include/asm/unistd_64.h
