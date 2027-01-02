@@ -145,6 +145,7 @@ KCONF="${KSRC}/.config"
            CONFIG_SQUASHFS CONFIG_BLK_DEV_LOOP CONFIG_MMC_SDHCI_MSM CONFIG_CGROUPS \
            CONFIG_MEMCG CONFIG_NAMESPACES CONFIG_BLK_DEV_DM CONFIG_OVERLAY_FS \
            CONFIG_REGULATOR_QCOM_SMD_RPM CONFIG_QCOM_SMD_RPM CONFIG_QCOM_SCM \
+           CONFIG_IPQ_GCC_6018 CONFIG_PINCTRL_IPQ6018 CONFIG_QCOM_GDSC \
            CONFIG_ARM_QCOM_CPUFREQ_HW CONFIG_RTC_DRV_PM8XXX; do
     echo "$k=$(grep -E "^$k=" "$KCONF" | head -1 | cut -d= -f2 || echo MISSING)"
   done
@@ -204,7 +205,7 @@ cat > fit.its <<'ITS'
 			kernel = "kernel-1";
 			fdt = "fdt-1";
 			chosen {
-				bootargs = "console=ttyMSM0,115200n8 root=/dev/mmcblk0p27 rw rootfstype=ext4 rootwait";
+				bootargs = "console=ttyMSM0,115200n8 root=/dev/mmcblk0p27 rw rootfstype=ext4 rootwait init=/sbin/yase-init";
 			};
 		};
 	};
